@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.0] - 2026-12-01
+- npm: `npx @el4cteo/blender-skills` installs the skills for Claude Code, Codex, OpenCode, Gemini CLI, Copilot and Cursor (`--agent`, `--project`, `--skills`, `uninstall`, `list`).
+
+## [1.3.5] - 2026-12-01
+- Codex: installable via marketplace (#21, thanks @GamerDubz).
+- `run_in_blender`: undoes Git Bash path rewriting; `MSYS_NO_PATHCONV` and `cygpath` no longer needed (#20, thanks @sabotdrill).
+
+## [1.3.4] - 2026-11-27
+- `review_shots`: no longer crashes on Blender 4.2 with `'ImageFormatSettings' object has no attribute 'media_type'` (#16, thanks @1915rising).
+
 ## [1.3.3] - 2026-11-21
 - `bind_mesh`: rigs a few mm or km tall (unit-mismatched imports) got rigid single-bone weights; now bound at human size and restored.
 - `export_asset`: static props no longer get an empty animation take in FBX.
