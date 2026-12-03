@@ -60,4 +60,5 @@ See `blender-scene-setup`: `collection.exporters` stores the format + settings p
 - glTF needs image textures in PNG/JPEG/WebP. EXR/TIFF get converted (`export_image_format`).
 - 5.3 glTF: `export_image_add_webp`/`export_image_webp_fallback` became `export_image_add_compressed_images` + `export_compressed_images_type` (`WEBP`/`KTX2`) + `export_compressed_images_fallback`. `at_collection_center` became `collection_center_mode`. Point clouds export (`export_pointclouds`).
 - Linked library data exports fine, but make it local or override it if you need to modify it first.
+- The glTF importer adds a bone-shape mesh object (`Icosphere`) to the scene. When re-exporting an imported GLB, delete everything except the armature and asset meshes (or export by explicit selection), or the shape ships as an extra mesh.
 - Shape keys: FBX exports them as blendshapes, glTF as morph targets (`export_morph`). Modifiers before the Armature modifier can block shape-key export in FBX (apply them first).

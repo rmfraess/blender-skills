@@ -22,15 +22,22 @@ The execution model is in `blender-core` (its `references/bpy-patterns.md` has v
 2. **Breakdowns**: add in-betweens that define arcs and spacing.
 3. **Spline**: switch to `BEZIER`, fix spacing in the Graph Editor, and clean overshoot. Auto-clamped handles avoid overshoot.
 4. **Polish**: offsets/overlap (follow-through on hair, tails, cloth bones), arcs, moving holds (never a perfectly frozen character), and contact stability (feet locked with IK).
-5. **Review**: MCP `look(mode="frames", frame_count=8)` or a Workbench playblast (`blender-rendering`).
+5. **Review**: MCP `look(mode="frames", frame_count=8)` or a Workbench playblast (`blender-rendering`). When judging or comparing clips, render and measure from the **re-imported export** in a clean scene with the same camera for every candidate (edge-length strain near joints, planted-foot speed on the evaluated mesh). A generator's own QA report passing does not show the mesh is free of skids or creases.
 
 ## Game animation rules
-- **One action per clip**, named `<Rig>_<Clip>` or just `<Clip>`, with a fake user so it survives saving.
+- **One action per clip**, named `<Rig>_<Clip>` or just `<Clip>`, with a fake user so it survives saving. **Key every control a clip relies on at its rest value** (at least frame 0) even if it doesn't move in that clip: unkeyed channels keep whatever another action left, so an idle silently inherits a walk's leg pose and the bake captures it.
 - **Loops**: first and last frames identical. Export frames 1..N and let the engine drop the duplicate, or exclude the last frame (UE/Unity "loop pose" options). An F-curve `CYCLES` modifier helps preview but **doesn't export**, so bake it. Verify with `scripts/loop_check.py -- --object RIG --action Walk [--root-motion root] [--fix]`: it reports pose **pops** (last ≠ first, per bone, in deg/m) and speed **hitches** across the seam, and `--fix` keys the first-frame values on the last frame (root travel is kept).
 - **FPS**: author at 30 (or 24) and let engines resample. Set `scene.render.fps` before importing mocap.
-- **Root motion**: the root bone carries the translation (and yaw). The hips keep the bob/sway. `scripts/bake_action.py --root-motion xy` moves the hips' ground motion to the root. In-place clips: the root stays at the origin.
+- **Root motion**: the root bone carries the translation (and yaw). The hips keep the bob/sway. `scripts/bake_action.py --root-motion xy` moves the hips' ground motion to the root. In-place clips: the root stays at the origin. For a scripted locomotion cycle with root motion, key the root linearly by one stride per cycle and key the IK foot controls in root space (stance: drift backward at the root's speed so the foot is world-locked; swing: smoothstep forward with a `sin` lift that reaches zero exactly at the end of the forward travel). Verify the stance by sampling the control's world position.
+- **Generated clips without a loop mode** (procedural/solver motion that starts and ends on extended stances): generate several cycles, cut a steady middle cycle, and confirm the seam with a root-relative pose gap of ~0.
 - **Additive/overlay** clips (aim offsets, breathing) are exported as normal clips and marked additive in the engine.
 - Keep the bone transform channels the engine expects. **Don't animate bone scale** unless the engine supports it (Roblox and many mobile pipelines don't).
+
+## Screen an existing clip for a two-hand hold
+
+1. Isolate the interval where both hands should stay planted; exclude regrips and release. Track the same off-hand palm landmark on the evaluated mesh throughout one clip. If reconstructing from skin weights and sampled deformation matrices, cross-check a landmark against a saved posed mesh first. `posed @ inverse(rest)` can replay samples but does not supply an editable rest hierarchy.
+2. At first contact, store the palm in the holding hand’s local frame: `anchor = H0.inverted() @ palm0`. At each sample measure `(Ht @ anchor - palm_t).length`, using rigid hand transforms and landmarks in the same space. Report the largest sampled drift, its time and physical units. Palm spacing alone misses a hand swinging around the prop at constant radius.
+3. If drift breaks the intended grip, adjust the off-hand target or choose another clip before changing the prop. Low drift is only a screen: check fingers and forearms against the actual prop through lift, carry and release.
 
 ## Bake control rig → export skeleton
 ```

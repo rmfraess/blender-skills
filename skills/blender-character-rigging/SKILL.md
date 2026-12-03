@@ -15,11 +15,13 @@ The execution model is in `blender-core`. Faces and shape keys are in `blender-f
 
 For a creature, first look for a production-cleared mesh close to the intended proportions **with a demonstrated target movement**. Play the motion before editing, then replay it after reshaping: coat edits need not disturb a gait, but changing limb length can make planted feet slide. A bone list or an attractive still does not show deformation quality. If no suitable moving base exists, treat the generated mesh as a candidate: test one required movement before detailing. Compare a side view with real footage for contact and joint collapse, then judge it from the intended camera. Keep a useful likeness as a shape reference even if its mesh fails the movement test.
 
+Quadrupeds (horse, dog, cat): follow the same chain with an animal metarig; joint landmarks, metarig fitting and gait limits are in [references/quadruped.md](references/quadruped.md).
+
 ## Humanoid rig from scratch (scripts chain; each returns JSON)
 1. **Prepare the mesh**: scale applied, facing **-Y**, feet at Z=0, centered on X=0, symmetric, in T- or A-pose (A-pose 30–45° deforms shoulders better). Run `blender-asset-qa` first.
 2. **Metarig**: `scripts/rigify_build.py -- --add basic_human --fit Body` (`human` adds a full face rig; for games use `--no-face` + shape keys).
 3. **Place the joints** (the fit only scales). Edit bones in X-ray against the mesh: joints sit at the **pivot of rotation** (inside the volume, not on the surface). The elbow and knee need a slight bend toward their natural direction (elbow back, knee forward) so the IK solves the right way. Symmetrize: `bpy.ops.armature.symmetrize()`. Check with `look` (`shading="xray"`).
-4. **Generate**: `--metarig META_Body --generate` gives `RIG_Body` (control rig: FK/IK, IK/FK snapping, tweak bones, bone collections).
+4. **Generate**: `--metarig META_Body --generate` gives `RIG_Body` (control rig: FK/IK, IK/FK snapping, tweak bones, bone collections). Then prove the rest pose **in IK mode** (`IK_FK = 0` on each `*_parent` control): the evaluated mesh must match the bind mesh (max vertex displacement ≈ 0) before any animation. FK mode hides a wrong IK bend axis.
 5. **Skin**: `scripts/bind_mesh.py -- --armature RIG_Body --meshes Body`. It uses heat weights, switches to the voxel-proxy transfer automatically when heat fails (non-manifold, kitbashed or AI meshes), then cleans to 4 influences and normalizes.
 6. **Stress test**: `scripts/stress_poses.py -- --armature RIG_Body`, then `look(mode="frames", frames=[1,10,20,30,40,50])`. Fix collapsing elbows, candy-wrapped forearms, a sunken shoulder or a hip crease (below).
 7. **Engine skeleton**: `rigify_build.py -- --rig RIG_Body --game-skeleton` gives `GAME_RIG_Body` = `root` + DEF bones in a clean hierarchy, with `DEF-` stripped, constrained to the control rig and with the meshes re-targeted. Animate with the control rig, then bake to the game skeleton and export it (`blender-animation` → `blender-export-pipelines`).
@@ -28,7 +30,7 @@ For a creature, first look for a production-cleared mesh close to the intended p
 ## Bone rules
 - **Layers of a production rig**: `DEF` (deforming, the only ones exported), `ORG` (original metarig copy), `MCH` (mechanism helpers), controls (what animators touch). Never weight to control/MCH bones.
 - **Naming**: `.L`/`.R` suffixes (mirror tools, Rigify and `rig_check` depend on them). Unique, ASCII. Bone collections (`arm.collections.new("FK")`, `bcoll.assign(bone)`) replace the old bone layers.
-- **Roll**: consistent local axes. Y points down the bone; recalc with `armature.calculate_roll(type="GLOBAL_POS_Z")` for limbs, or per chain. Mirrored bones must have mirrored roll (`rig_check` flags this).
+- **Roll**: consistent local axes. Y points down the bone; recalc with `armature.calculate_roll(type="GLOBAL_POS_Z")` for limbs, or per chain. Mirrored bones must have mirrored roll (`rig_check` flags this). **Exception: when fitting a Rigify template metarig by moving its bones, keep the template's roll convention** — store each bone's `x_axis` before moving and `align_roll()` back to it afterwards. Rigify's `automatic` limb rotation axis reads the roll; a recalculated roll (e.g. +X where the template uses -X) flips the IK bend and folds the limbs at rest.
 - **Chains**: connected parent→child for limbs. Spine 3–5 bones, neck 1–2. Twist bones on the forearm and upper arm (Rigify's `.001` segments) prevent candy-wrapping.
 - The root bone sits at the origin, Y-forward, carries no weights, and is used for root motion.
 - **Scale**: armature object scale 1, rotation 0. Apply before skinning. Non-uniform bone scale animation breaks engines.
@@ -53,6 +55,10 @@ Corrective shape keys driven by bone rotation fix elbows, knees and shoulders in
 
 ## Gotchas
 - `rigify_generate` needs the metarig **selected and active** (`temp_override` isn't enough). The scripts handle this.
+- Headless/scripted: enable Rigify with `addon_utils.enable("rigify", default_set=True)`. Without `default_set` its preferences aren't registered and generation fails on missing rig parameters.
+- Never blanket-reset pose transforms on a generated Rigify rig (`for pb in pose.bones: pb.location = ...`). Some MCH bones carry non-identity rest rotations (paw limbs' `MCH-*_parent`); reset and key only the controls you animate.
+- Never export the control rig with `use_armature_deform_only`: the FBX keeps the non-deform ancestors of DEF bones and ends up with several roots (engines need one). Export the `--game-skeleton` rig (step 7) instead.
+- Distance-to-bone skinning (procedural rigging tools, envelope-style weights) drags the belly/barrel of a quadruped with the upper-limb bones because they run inside the torso; restrict torso vertices between the limbs to spine bones, then smooth the boundary or it creases.
 - "Bone Heat Weighting: failed to find solution" comes from non-manifold, intersecting parts or tiny scale. `bind_mesh.py` falls back to proxy. Fix the scale first.
 - Meshes parented with "Keep Transform" but with unapplied scale get a double transform. Apply the scale before parenting.
 - Modifier order: Armature should come **after** shape-key-like deforms and **before** Subdivision/Corrective Smooth (Corrective Smooth after Armature reduces collapsing).
