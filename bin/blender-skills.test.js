@@ -48,3 +48,58 @@ test("list, version and bad input", () => {
   assert.notStrictEqual(run("--skills", "nope").status, 0);
   assert.notStrictEqual(run("--bogus").status, 0);
 });
+
+test("invalid installer selections leave the project untouched", (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const flags of [["--agent", "claude,nope"], ["--agent", "all,nope"], ["--skills", ","]]) {
+    const result = run("--project", dir, ...flags);
+    assert.notStrictEqual(result.status, 0);
+    assert.deepStrictEqual(fs.readdirSync(dir), []);
+  }
+  const uninstall = run("uninstall", "--project", dir, "--agent", "codex");
+  assert.strictEqual(uninstall.status, 0, uninstall.stderr);
+  assert.match(uninstall.stdout, /removed 0 skills/);
+  assert.deepStrictEqual(fs.readdirSync(dir), []);
+});
+
+test("a failed promotion restores the previous installed copy", (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const args = ["--project", dir, "--agent", "claude", "--skills", "blender-core"];
+  assert.strictEqual(run(...args).status, 0);
+  const installed = path.join(dir, ".claude", "skills");
+  const previous = path.join(installed, "blender-core", "previous.txt");
+  fs.writeFileSync(previous, "original contents");
+  const inject = path.join(dir, "fail-promotion.cjs");
+  fs.writeFileSync(inject, `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const rename = fs.renameSync;
+    fs.renameSync = (src, dst) => {
+      if (path.basename(src) === 'new') throw new Error('test promotion failure');
+      rename(src, dst);
+    };
+  `);
+  const result = spawnSync(process.execPath, ["--require", inject, BIN, ...args], { encoding: "utf8" });
+  assert.notStrictEqual(result.status, 0);
+  assert.match(result.stderr, /test promotion failure/);
+  assert.deepStrictEqual(fs.readdirSync(installed), ["blender-core"]);
+  assert.strictEqual(fs.readFileSync(previous, "utf8"), "original contents");
+});
+
+test("--agent auto detects OpenCode and installs only the matching target", () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, ".opencode"), { recursive: true });
+  const r = spawnSync(process.execPath, [
+    BIN, "install", "--project", dir, "--agent", "auto", "--skills", "blender-core",
+  ], {
+    encoding: "utf8",
+    env: { ...process.env, OPENCODE_SESSION_ID: "test-session" },
+  });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(dir, ".opencode", "skills", "blender-core", "SKILL.md")));
+  assert.ok(!fs.existsSync(path.join(dir, ".claude", "skills", "blender-core", "SKILL.md")));
+  assert.ok(!fs.existsSync(path.join(dir, ".agents", "skills", "blender-core", "SKILL.md")));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
