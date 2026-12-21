@@ -4,7 +4,7 @@ description: Use whenever an asset is exported out of Blender. Export from Blend
 license: MIT
 metadata:
   author: blender-agent-skills
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # Export Pipelines
@@ -48,6 +48,7 @@ Presets: `roblox`, `roblox_gltf`, `unity`, `unity_skeletal`, `unreal`, `unreal_s
 ## Verify after export (required)
 - The script returns `ok`, the file size, and for `.glb` a parsed summary (meshes, materials, images, animations, skins, tris, extensions). Compare it with what you expected.
 - For FBX/USD: re-import into an empty scene (`import_scene.fbx` / `wm.usd_import`) and check `dimensions`, the armature scale (must be 1, not 100) and the action count.
+- Animated FBX: re-import with `import_scene.fbx(filepath=..., use_anim=True, anim_offset=0.0)`. Blender 5.3.0 still defaults `anim_offset=1.0`, which moves every key +1 frame (`0..2` comes back as `1..3`; on a 3-frame probe moving 50 mm per frame that reads as a 50 mm joint error). Check each action's `frame_range` against the exported range (the union of several clips can hide two broken ones: `0..1` + `1..2` looks like `0..2`) and sample joint positions per frame, or call `export_asset.verify_fbx_anim(path, expected_range=(start, end), bones=[...], action_name=None)` in an empty scene (it imports into the current scene; `clear=True` resets to an empty one first). It returns `action_ranges` per action; `ok` needs one action matching `expected_range` (every `action_name` match when given) and every requested bone present.
 - In the engine: scale against a reference (UE mannequin 180 cm, Unity capsule 2 m, Roblox character 5 studs), normals/smoothing, the normal map's green channel, and animation root motion.
 
 ## Collection exporters (re-export in one click, 4.2+)
@@ -60,4 +61,5 @@ See `blender-scene-setup`: `collection.exporters` stores the format + settings p
 - glTF needs image textures in PNG/JPEG/WebP. EXR/TIFF get converted (`export_image_format`).
 - 5.3 glTF: `export_image_add_webp`/`export_image_webp_fallback` became `export_image_add_compressed_images` + `export_compressed_images_type` (`WEBP`/`KTX2`) + `export_compressed_images_fallback`. `at_collection_center` became `collection_center_mode`. Point clouds export (`export_pointclouds`).
 - Linked library data exports fine, but make it local or override it if you need to modify it first.
+- 5.3.0 mistimes fractional frame rates (`scene.render.fps_base != 1.0`, e.g. 29.97 = `30000/1001` stored as `fps=30, fps_base=1.001`). `import_scene.fbx` scales key times in seconds by the integer `fps` instead of `fps / fps_base` (frames `0..2` re-import as `frame_range=(0.0, 2.002)`). `export_scene.gltf` multiplies `fps * fps_base` instead of dividing (10 frames end at `0.3330003 s` instead of `0.333667 s`). Use integer FPS for Blender↔engine interchange, or compensate and verify timing after re-import. `export_asset.run` warns on FBX/glTF exports with a fractional clock when an exported object carries animation (action, NLA strips, drivers or enabled constraints); a bare static armature does not trigger it. Unassigned clips count where the exporter picks them up for an object with an (empty) `animation_data` block: FBX with `bake_anim_use_all_actions` (actions whose F-Curves all resolve on the object), and glTF `ACTIONS` mode with exactly one exported armature (every bone action in the file).
 - Shape keys: FBX exports them as blendshapes, glTF as morph targets (`export_morph`). Modifiers before the Armature modifier can block shape-key export in FBX (apply them first).
