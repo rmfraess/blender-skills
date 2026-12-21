@@ -4,7 +4,7 @@ description: Use for Blender keyframes, actions, NLA, mocap, loops. Animation in
 license: MIT
 metadata:
   author: blender-agent-skills
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # Animation
@@ -42,7 +42,14 @@ This gives one baked action per clip (`GAME_RIG_Body|Walk`), cleaned, with fake 
 ## Mocap and retargeting
 - Import: `bpy.ops.import_anim.bvh(filepath=..., global_scale=0.01 if cm else 1, rotate_mode="NATIVE", update_scene_fps=True)`, `import_scene.fbx` (Mixamo, `automatic_bone_orientation=True`).
 - Retarget: `scripts/retarget.py -- --source Mocap --target GAME_RIG [--map auto|map.json] [--in-place] [--name Walk]`. Each target bone gets the source bone's **world rotation change from rest** on its own rest orientation, so rolls, bone axes, Y-up/cm FBX object transforms and proportions don't matter. The hips travel is scaled by the hips-height ratio. Keys go straight into a new `TARGET|Name` action (quaternion, linear, fake user). Measured on a Mixamo-style rig (Y-up, 0.01 scale, rolled) → Rigify-named rig with 15% longer legs: 17 bones, < 0.1° error.
-- The auto map understands Mixamo (`mixamorig:LeftUpLeg`), Rigify `DEF-`/`ORG-`, UE/Unity/BVH-style names, and spine chains of different lengths. Check it first with `--show-map` (`unmapped_key_parts` must be empty), and pass a JSON `{target: source}` for anything custom (fingers, props).
+- The auto map understands Mixamo (`mixamorig:LeftUpLeg`), Rigify `DEF-`/`ORG-`, VRM `J_Bip_*`, UE/Unity/BVH-style names (numbered too: `spine_03`, `forearm_l_01`), and spine chains of different lengths. Check it first with `--show-map` (`unmapped_key_parts` must be empty), and pass a JSON `{target: source}` for anything custom (fingers, props, deliberately mirrored rigs).
+- **The auto map fails closed.** A body-part candidate is mapped only if it passes every check; otherwise it is left unmapped (it shows in `unmapped_key_parts`) or the run raises `ValueError` pointing to `--map`:
+  - **Ancestor chain**: it must descend from the nearest mapped anatomical ancestor (hand under forearm, forearm under upper arm, thigh under hips, ...).
+  - **Side**: an `L`/`R` bone's rest head must lie on that side of the pelvis. The left axis comes from validated bones only, never a world axis: up = pelvis → top of the spine; forward = feet that hang below a thigh/shin (foot → toe); left = up × forward. Without such feet it is the armature's local +X (left on Blender, Rigify, Mixamo and UE rigs at any object rotation), cross-checked against each L/R shoulder/upper-arm/thigh pair on its own (a swapped pair can't cancel a good one). If any pair runs across that axis, left/right is indeterminate and the run raises. Both sides failing for one part raises "left/right inverted".
+  - **Constraints and deform**: constrained target bones are never auto-mapped (they would override the keys). Deform bones beat non-deform ones; non-deform bones are used only when no deform candidate exists.
+  - **Ties**: candidates are scored by (deform, exact alias, direct child of the required ancestor). If the equal-best bones form one segmented chain (each the ancestor of the next, e.g. `neck_01 → neck_02`, `DEF-hips → DEF-pelvis`), the root-most is kept. If any two lie on separate or sibling branches, the run raises naming both. The spine must likewise be one chain (`spine_01 → spine_02 → spine_03`); parallel spines raise.
+  - **Same-name fallback** (fingers, twist and extra bones with identical normalized names) skips every bone the anatomical recognizer knows, numbered aliases included. A `forearm_l_01` rejected for its chain, side or a constraint is never mapped back by name.
+- **Saved maps**: `--show-map --save-map map.json` writes `{"map": {...}, "target_fingerprint": ..., "source_fingerprint": ...}`. Each fingerprint is a SHA-256 of that rest skeleton: bone names, parents, rest head/tail, deform flags and which bones have constraints. `--map map.json` refuses a map whose fingerprint no longer matches; re-check and re-save it. A fingerprint key that is present must be a 64-hex string (`null`, empty, a non-string or malformed values raise). An absent key is not checked, so a plain `{target: source}` JSON still loads. An explicit `--map` is trusted as written: it bypasses the auto checks, which is how a rig that the auto map rejects is retargeted.
 - **Rest poses must match** (T vs A matters most): pose the target's rest like the source's first. Then clean, add root motion, and export with `bake_action.py`.
 - Clean mocap: decimate keys (`graph.decimate`, ratio 0.3–0.5), use an F-curve `SMOOTH` modifier or the Butterworth filter (`graph.butterworth_smooth`), and fix foot sliding with IK pins and then bake.
 - Production retarget tools: Auto-Rig Pro (paid), Rokoko (free), and the engine-side retargeters (UE IK Retargeter, Unity Humanoid).
