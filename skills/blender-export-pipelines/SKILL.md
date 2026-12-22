@@ -54,5 +54,4 @@ Read the exact file path, byte count and GLB summary, then compare the independe
 
 - Use `--source-objects` for an unchanged mesh. For an optimized LOD, compare the target `--dimensions`, `--center`, `--max-tris` and `--max-materials` instead. Matching dimensions alone can hide a shifted object.
 - `--require uv materials` checks presence and face assignments. Use `uv01` for an active UV set inside one tile with no collapsed triangles. Inspect seams and texture placement separately.
-- For an animated FBX, check timing with `export_asset.verify_fbx_anim`, and keep `scene.render.fps_base` at 1. Blender 5.3.0 shifts imported keys by one frame and mistimes fractional rates. See [FBX and fractional-rate timing](references/verify-delivery.md#fbx-and-fractional-rate-timing).
 - For animation, use [sampled poses](references/verify-delivery.md#compare-motion). Include joint bends and facial expressions. A passing rest pose can conceal swapped weights.

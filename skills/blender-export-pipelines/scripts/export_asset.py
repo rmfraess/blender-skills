@@ -10,12 +10,7 @@ Usage:
   blender -b f.blend -P export_asset.py -- --preset unreal --objects SM_Crate --out //export/SM_Crate.fbx
       [--collection Export] [--batch] [--no-anim] [--draco] [--set key=value ...]
   MCP: import export_asset; print(export_asset.run(preset="godot", objects=["Hero"], out="//export/Hero.glb"))
-       print(export_asset.verify_fbx_anim("//export/SK_Hero.fbx", expected_range=(0, 30), bones=["pelvis"]))
 GLB results include a parsed summary (meshes, materials, images, animations, skins, extensions).
-FBX/glTF exports that carry animation (actions, NLA strips, drivers, constraints, unassigned clips the
-exporter adds; not a bare static armature) warn when scene.render.fps_base != 1 (Blender 5.3 fractional-FPS timing bugs).
-verify_fbx_anim re-imports an FBX with anim_offset=0.0 and checks each action's frame range and the
-requested bones.
 """
 import json
 import os
@@ -123,183 +118,12 @@ def _coerce(v):
     return {"true": True, "false": False}.get(v.lower(), v)
 
 
-def _has_anim(ad):
-    """True if an AnimData block drives anything: an active action, an unmuted NLA strip, or a driver."""
-    return bool(ad and (ad.action or ad.drivers or any(t.strips and not t.mute for t in ad.nla_tracks)))
-
-
-def _live_constraints(constraints):
-    return any(not c.mute and c.influence > 0 for c in constraints)
-
-
-def _channelbags(act):
-    """Per-slot F-Curve groups of a layered (Blender 4.4+) action."""
-    return [bag for layer in getattr(act, "layers", ()) for strip in layer.strips for bag in strip.channelbags]
-
-
-def _resolves(o, fc):
-    try:
-        value = o.path_resolve(fc.data_path)
-    except ValueError:
-        return False
-    return not fc.array_index or (hasattr(value, "__len__") and fc.array_index < len(value))
-
-
-def _fits(o, act):
-    """True if one non-empty channelbag of act only animates paths that exist on o (FBX all-actions test)."""
-    return any(bag.fcurves and all(_resolves(o, fc) for fc in bag.fcurves) for bag in _channelbags(act))
-
-
-def _bone_action(act):
-    """True if act has an object slot that keys at least one pose bone (glTF single-armature test)."""
-    return any(bag.slot.target_id_type == "OBJECT" and any(fc.data_path.startswith("pose.bones[")
-                                                           for fc in bag.fcurves) for bag in _channelbags(act))
-
-
-def _animated(o, fmt=None, kw=None, obs=()):
-    """True if exporting o (one of obs) carries animation: an active action, NLA strips or drivers on the
-    object, its data or its shape keys, or enabled object/pose-bone constraints (their result is baked).
-    A bare armature with none of these is static. Unassigned actions count only where the exporter picks
-    them up for an object with an (even empty) animation_data block:
-    - FBX with bake_anim_use_all_actions: every action whose F-Curves all resolve on the object.
-    - glTF in ACTIONS mode with export_anim_single_armature (both defaults) and exactly one exported
-      armature: every object action that keys a pose bone."""
-    kw = kw or {}
+def _animated(o):
+    """True if exporting o could carry animation (keys, NLA, drivers, constraints, shape-key anim, rigs)."""
+    ad = o.animation_data
     sk = getattr(o.data, "shape_keys", None)
-    if _has_anim(o.animation_data) or _has_anim(getattr(o.data, "animation_data", None)) or \
-            (sk and _has_anim(sk.animation_data)) or _live_constraints(o.constraints):
-        return True
-    if o.type == "ARMATURE" and any(_live_constraints(pb.constraints) for pb in o.pose.bones):
-        return True
-    if o.animation_data is None:
-        return False
-    if fmt == "fbx" and kw.get("bake_anim_use_all_actions"):
-        return any(_fits(o, a) for a in bpy.data.actions)
-    if fmt == "gltf" and o.type == "ARMATURE" and kw.get("export_animation_mode", "ACTIONS") == "ACTIONS" \
-            and kw.get("export_anim_single_armature", True) \
-            and sum(1 for x in obs if x.type == "ARMATURE") == 1:
-        return any(_bone_action(a) for a in bpy.data.actions)
-    return False
-
-
-FRACTIONAL_FPS_WARNING = (
-    "scene.render.fps_base={base:g} (fps={fps}, {rate:.4f} fps) is fractional: Blender 5.3 mistimes "
-    "fractional-FPS animation. export_scene.gltf writes key times with fps * fps_base instead of "
-    "fps / fps_base, and import_scene.fbx scales key times by the integer fps (a 0..2 clip re-imports as "
-    "0..2.002). Use integer FPS (fps_base=1) for interchange, or verify timing after re-import "
-    "(verify_fbx_anim / GLB sampler max time).")
-
-
-def _fractional_fps_warning(scene=None):
-    """Warning text when the scene clock is fractional (fps_base != 1), else None."""
-    r = (scene or bpy.context.scene).render
-    if abs(r.fps_base - 1.0) <= 1e-6:
-        return None
-    return FRACTIONAL_FPS_WARNING.format(base=r.fps_base, fps=r.fps, rate=r.fps / r.fps_base)
-
-
-def _anim_enabled(fmt, kw):
-    return (fmt == "fbx" and bool(kw.get("bake_anim"))) or (fmt == "gltf" and bool(kw.get("export_animations")))
-
-
-def verify_fbx_anim(path, expected_range=None, fps=None, fps_base=1.0, *, clear=False, bones=None,
-                    action_name=None):
-    """Re-import an animated FBX with a zero frame offset and report the timing it lands at.
-
-    Calls bpy.ops.import_scene.fbx(filepath=path, use_anim=True, anim_offset=0.0). Blender 5.3 still
-    defaults anim_offset=1.0, which shifts every imported key by +1 frame (frames 0..2 come back as 1..3).
-    The import goes into the CURRENT scene: call it on an empty scene, or pass clear=True to reset to
-    empty factory settings first (this discards unsaved work in a live session).
-    The importer resets scene.render.fps/fps_base to the frame rate stored in the file, so the returned
-    fps/fps_base are the file's clock. `fps` (None keeps the current fps) and `fps_base` set the scene
-    clock before importing; if the file's rate differs from that requested rate, a warning says so.
-    Every imported action is reported with its own range (action_ranges {name: (start, end)});
-    frame_range is only their union. expected_range: (start, end) frames the exported clip should cover.
-    Each action is checked on its own (tolerance 1e-3 frames): ok needs at least one action that
-    matches, so clips at 0..1 and 1..2 never pass as 0..2; every off-range action is a warning.
-    action_name: check only the actions named action_name (or "<object>|action_name" from the FBX
-    importer), and every one of them must match. bones: pose-bone names that must exist on an imported
-    armature (a missing one makes ok False); their world head positions are sampled at every whole frame
-    of expected_range (or of frame_range without it) from the rig's active action, returned as
-    "heads": {bone: [(x, y, z), ...]}.
-    Returns {ok, file, actions, action_ranges, frame_range, fps, fps_base, anim_offset, objects,
-    warnings[, heads]}.
-    """
-    path = bpy.path.abspath(path)
-    if clear:
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = bpy.context.scene
-    if fps is not None:
-        scene.render.fps = int(fps)
-    scene.render.fps_base = float(fps_base)
-    wanted = scene.render.fps / scene.render.fps_base
-    before_actions, before_objects = set(bpy.data.actions), set(bpy.data.objects)
-    res = bpy.ops.import_scene.fbx(filepath=path, use_anim=True, anim_offset=0.0)
-    actions = [a for a in bpy.data.actions if a not in before_actions]
-    new_objects = [o for o in bpy.data.objects if o not in before_objects]
-    warns = []
-    got = scene.render.fps / scene.render.fps_base
-    if fps is not None and abs(got - wanted) > 1e-3:
-        warns.append(f"file frame rate {got:.4f} fps differs from the requested {wanted:.4f} fps")
-    ok = res == {"FINISHED"}
-    ranges = {a.name: (float(a.frame_range[0]), float(a.frame_range[1])) for a in actions}
-    frame_range = None
-    if ranges:
-        frame_range = (min(r[0] for r in ranges.values()), max(r[1] for r in ranges.values()))
-    else:
-        ok = False
-        warns.append("no actions imported (exported without bake_anim, or nothing was animated)")
-    skew = _fractional_fps_warning(scene)
-    if skew:
-        warns.append("import clock skew: " + skew)
-    checked = ranges
-    if action_name is not None and ranges:
-        checked = {n: r for n, r in ranges.items() if action_name == n or action_name in n.split("|")}
-        if not checked:
-            ok = False
-            warns.append(f"no imported action matches action_name {action_name!r}: {sorted(ranges)}")
-    sample_range = frame_range
-    if expected_range is not None and checked:
-        exp = (float(expected_range[0]), float(expected_range[1]))
-
-        def err(r):
-            return max(abs(r[0] - exp[0]), abs(r[1] - exp[1]))
-
-        good = sorted(n for n, r in checked.items() if err(r) <= 1e-3)
-        bad = {n: r for n, r in checked.items() if err(r) > 1e-3}
-        # Judge each clip on its own: clips at 0..1 and 1..2 must not pass as one 0..2 clip.
-        for n, r in bad.items():
-            warns.append(f"action {n!r} frame range {tuple(round(f, 4) for f in r)} != expected "
-                         f"{exp} (off by {err(r):.4f} frames)")
-        if not good or (action_name is not None and bad):
-            ok = False
-        if not good:
-            warns.append(f"no single imported action covers the expected range {exp}")
-        else:
-            sample_range = exp
-    # Requested bones must exist before ok is final: verification without them proves nothing.
-    rigs = {}
-    for name in bones or []:
-        rig = next((o for o in new_objects if o.type == "ARMATURE" and name in o.pose.bones), None)
-        if rig is None:
-            ok = False
-            warns.append(f"bone {name!r} not found on an imported armature")
-        else:
-            rigs[name] = rig
-    out = {"ok": ok, "file": path, "actions": list(ranges), "action_ranges": ranges,
-           "frame_range": frame_range, "fps": scene.render.fps, "fps_base": scene.render.fps_base,
-           "anim_offset": 0.0, "objects": [o.name for o in new_objects], "warnings": warns}
-    if bones:
-        heads = {}
-        if sample_range is not None:
-            frames = range(int(round(sample_range[0])), int(round(sample_range[1])) + 1)
-            for name, rig in rigs.items():
-                heads[name] = []
-                for f in frames:
-                    scene.frame_set(f)
-                    heads[name].append(tuple(rig.matrix_world @ rig.pose.bones[name].head))
-        out["heads"] = heads
-    return out
+    return (o.type == "ARMATURE" or bool(o.constraints) or bool(ad and (ad.action or ad.nla_tracks or ad.drivers))
+            or bool(sk and sk.animation_data))
 
 
 def run(preset="gltf", objects=None, collection=None, out="", batch=False, no_anim=False,
@@ -363,12 +187,6 @@ def run(preset="gltf", objects=None, collection=None, out="", batch=False, no_an
     if len({os.path.normcase(path) for path, _, _ in jobs}) != len(jobs):
         raise ValueError("batch names resolve to the same output file. Rename the conflicting roots")
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    # Per file: exporters decide what animation to write from that file's objects (e.g. armature count).
-    animated = [any(_animated(m, fmt, kw, members) for m in members) for _, members, _ in jobs]
-    if _anim_enabled(fmt, kw) and any(animated):
-        skew = _fractional_fps_warning()
-        if skew:
-            warn.append(skew)
     files = []
     for path, members, root in jobs:
         loc = None
@@ -388,7 +206,7 @@ def run(preset="gltf", objects=None, collection=None, out="", batch=False, no_an
                 loc = root.location.copy()
                 root.location = Vector()
             jkw = kw
-            if fmt == "fbx" and kw.get("bake_anim") and not any(_animated(m, fmt, kw, exported) for m in exported):
+            if fmt == "fbx" and kw.get("bake_anim") and not any(_animated(m) for m in exported):
                 jkw = dict(kw, bake_anim=False)  # static props: no baked transform "take" in the FBX
             try:
                 res = _export(fmt, path, jkw)

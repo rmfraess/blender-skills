@@ -42,7 +42,6 @@ python skills/blender-core/scripts/run_in_blender.py --blend mocap.blend --tool 
 ```
 
 - Match rest poses, ground plane and forward orientation first. Check left/right pairs, hips, spine count and `unmapped_key_parts`. For a custom mapping file use `--map bones.json` with **target to source** entries such as `{"upper_arm.L":"mixamorig:LeftArm"}`.
-- The auto map fails closed: a doubtful candidate stays in `unmapped_key_parts`, and an ambiguous or left/right-inverted rig raises `ValueError`. Save a checked map with `--show-map --save-map map.json` and reuse it with `--map`; it is refused if either rest skeleton changed. Read [mapping rules](references/retarget-mapping.md) when a bone is rejected.
 - The script transfers world rotation change from rest to an FK-style target. It keys quaternions and scales translation by the hip-height ratio. `--in-place` suppresses hip translation, including vertical movement. Verify that controls or live constraints do not override the written channels.
 - Review wrists, toes, planted feet, contact height and hand-to-object alignment. `max_error_deg` measures the rotation mapping calculation. A small value alone says little about foot sliding or a mismatch between T and A poses.
 
