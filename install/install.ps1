@@ -1,9 +1,11 @@
 <#
 Install blender-agent-skills for your AI agent(s) on Windows.
-  .\install\install.ps1 [-Agent claude,agents,codex,opencode,gemini,copilot,cursor,all]
+  .\install\install.ps1 [-Agent claude,agents,codex,opencode,gemini,copilot,cursor,all,auto]
                         [-Scope user|project] [-Project DIR] [-Link] [-Uninstall] [-Skills a,b]
 Defaults: -Agent claude,agents  -Scope user  (copies; -Link makes junctions, no admin needed)
 "agents" = ~/.agents/skills, read by Codex, OpenCode, Gemini CLI, GitHub Copilot and Cursor.
+"auto" detects the agent/environment (same rules as cli/blender-skills.js); falls back to agents.
+An explicit -Scope wins; -Project implies project scope only when -Scope is absent.
 #>
 param(
     [string[]]$Agent = @("claude", "agents"),
@@ -15,16 +17,67 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-if ($PSBoundParameters.ContainsKey("Project")) { $Scope = "project" }
-$Agent = @($Agent -split "," | ForEach-Object { $_.Trim() })
+if ($PSBoundParameters.ContainsKey("Project") -and -not $PSBoundParameters.ContainsKey("Scope")) { $Scope = "project" }
+$Agent = @($Agent -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+if (-not $Agent.Count) { throw "--agent needs a value" }
 foreach ($a in $Agent) {
-    if ($a -notin @("claude", "agents", "codex", "opencode", "gemini", "copilot", "cursor", "all")) { throw "unknown agent '$a'" }
+    if ($a -notin @("claude", "agents", "codex", "opencode", "gemini", "copilot", "cursor", "all", "auto")) { throw "unknown agent '$a'" }
 }
 if ($Agent -contains "all") { $Agent = @("claude", "agents", "opencode", "gemini", "copilot", "cursor") }
-$Skills = @($Skills -split "," | ForEach-Object { $_.Trim() })
+function Get-DetectedAgents([string]$root) {
+    # Mirrors detectAgents in cli/blender-skills.js (env + project/home markers).
+    $xdg = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME ".config" }
+    if ($env:OPENCODE_SESSION_ID -or $env:OPENCODE -or $env:OPENCODE_CONFIG -or
+        (Test-Path -LiteralPath (Join-Path $root ".opencode")) -or
+        (Test-Path -LiteralPath (Join-Path $root "opencode.json")) -or
+        (Test-Path -LiteralPath (Join-Path $root "opencode.jsonc")) -or
+        (Test-Path -LiteralPath (Join-Path $root ".opencode/opencode.json")) -or
+        (Test-Path -LiteralPath (Join-Path $root ".opencode/opencode.jsonc")) -or
+        (Test-Path -LiteralPath (Join-Path $xdg "opencode"))) { return @("opencode") }
+    $found = @()
+    if ($env:CLAUDECODE -or $env:CLAUDE_CODE -or $env:CLAUDE_CONFIG_DIR -or
+        (Test-Path -LiteralPath (Join-Path $root ".claude")) -or
+        (Test-Path -LiteralPath (Join-Path $root "CLAUDE.md")) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".claude"))) { $found += "claude" }
+    if ($env:CODEX_HOME -or $env:CODEX_SESSION_ID -or $env:CODEX_ENV -or
+        (Test-Path -LiteralPath (Join-Path $root ".codex")) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".codex"))) { $found += "codex" }
+    if ($env:CURSOR_AGENT -or $env:CURSOR_SESSION_ID -or $env:CURSOR_HOME -or
+        (Test-Path -LiteralPath (Join-Path $root ".cursor")) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".cursor"))) { $found += "cursor" }
+    if ($env:GEMINI_CLI -or $env:GEMINI_SESSION_ID -or $env:GEMINI_HOME -or
+        (Test-Path -LiteralPath (Join-Path $root ".gemini")) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".gemini"))) { $found += "gemini" }
+    if ($env:COPILOT_HOME -or $env:GITHUB_COPILOT_SESSION -or
+        (Test-Path -LiteralPath (Join-Path $root ".github/skills")) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".copilot"))) { $found += "copilot" }
+    if ((Test-Path -LiteralPath (Join-Path $root ".agents")) -or
+        (Test-Path -LiteralPath (Join-Path $HOME ".agents"))) { $found += "agents" }
+    if (-not $found.Count) { return @("agents") }
+    return $found
+}
+if ($Agent -contains "auto") {
+    $Agent = @(@($Agent | Where-Object { $_ -ne "auto" }) + @(Get-DetectedAgents $Project) |
+        Select-Object -Unique)
+}
+$Skills = @($Skills -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+# An empty selection must not fall through to "all skills", least of all with -Uninstall.
+if ($PSBoundParameters.ContainsKey("Skills") -and -not $Skills.Count) { throw "--skills needs at least one skill name" }
+$aliasesByName = @{}
+foreach ($line in Get-Content -LiteralPath (Join-Path $Root "skills/blender-core/scripts/skill_aliases.txt")) {
+    if ($line -notmatch '^(blender-[a-z0-9-]+) (blender-[a-z0-9-]+)$') { throw "Invalid skill alias" }
+    $aliasesByName[$Matches[1]] = $Matches[2]
+}
 $selected = @(Get-ChildItem -Directory -LiteralPath (Join-Path $Root "skills") | Where-Object {
     Test-Path -LiteralPath (Join-Path $_.FullName "SKILL.md") -PathType Leaf
 })
+if ($Uninstall) {
+    foreach ($oldName in $aliasesByName.Keys) {
+        $selected += [pscustomobject]@{Name = $oldName}
+    }
+} else {
+    $Skills = @($Skills | ForEach-Object { if ($aliasesByName.ContainsKey($_)) { $aliasesByName[$_] } else { $_ } })
+}
 foreach ($name in $Skills) {
     if ($selected.Name -notcontains $name) { throw "unknown skill '$name'" }
 }
@@ -52,6 +105,12 @@ foreach ($a in $Agent) {
     if ($seen.ContainsKey($dst)) { continue }
     $seen[$dst] = $true
     if (-not $Uninstall) { New-Item -ItemType Directory -Force -Path $dst | Out-Null }
+    foreach ($oldName in $aliasesByName.Keys) {
+        if (-not $Uninstall -and $selected.Name -contains $aliasesByName[$oldName] -and
+            (Test-Path -LiteralPath (Join-Path $dst "$oldName/SKILL.md"))) {
+            Write-Warning "$oldName is now in $($aliasesByName[$oldName]). Review the old copy before using -Uninstall -Skills $oldName."
+        }
+    }
     $n = 0
     foreach ($s in $selected) {
         $target = Join-Path $dst $s.Name
@@ -63,7 +122,7 @@ foreach ($a in $Agent) {
         }
         if (-not $Uninstall) {
             if ($Link) { New-Item -ItemType Junction -Path $target -Target $s.FullName | Out-Null }
-            else { Copy-Item -LiteralPath $s.FullName -Destination $target -Recurse -Exclude "__pycache__" }
+            else { Copy-Item -LiteralPath $s.FullName -Destination $target -Recurse -Exclude "__pycache__", "*.pyc" }
         }
         $n++
     }

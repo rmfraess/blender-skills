@@ -1,5 +1,72 @@
 # Changelog
 
+## [2.1.1] - 2026-12-16
+
+### Runner and installers
+
+- The runner picks the newest Blender patch release, reads the version from the Blender folder name, finds two more Windows install locations and rejects an empty `--blend` or `--expr` (#51).
+- `install.sh` and `install.ps1` accept the same agent and skill lists as the npm CLI, including `--agent auto`. An explicit `--scope` now wins over `--project` (#49).
+
+### Tools
+
+- `export_asset` refuses `--set` values that turn off selection-only export. They wrote the whole scene while reporting only the chosen objects (#55).
+- `bake_action`, `loop_check` and `retarget` name the missing object in their error (#54).
+
+### Guidance
+
+- Rendering covers what to do without a usable GPU: estimate from one frame and get approval before an off-machine render (#56).
+
+Thanks to sandikodev for #49, #51, #52, #54 and #55, and to jasmylab-admin for #56.
+
+## [2.1.0] - 2026-12-15
+
+### Agent workflows
+
+- Combined four related workflows into 28 skills. Core includes project recipes, PBR materials includes surface detail, weather includes sky lighting, and export includes delivery checks. All 45 headless tool names still work. See the [migration table](docs/install.md#upgrading) for renamed skills and direct script paths.
+- Added an optional [Hermes Agent plugin](docs/install.md#hermes-agent) with access to the local runner, scripts and references. Thanks to DrGekoz for #40.
+
+### Framing and delivery
+
+- `render_batch --region` renders a detail at the intended pixel scale, reports the saved crop dimensions and restores the original render border.
+- `camera_frame` can fit a nested collection, measure evaluated mesh vertices and enforce a minimum fraction of the safe area across a shot.
+- `check_export` can check the world bounds center, count distinct materials assigned to faces and reject out-of-range or collapsed UVs on a single tile.
+- Wire reviews avoid spikes on acute triangles (#38 by dennev) and account for parent scale. Mesh checks reject mixed or excluded targets instead of reporting a partial success.
+
+### Comparisons
+
+- [Compare six tasks with Sonnet 5.5](https://el4cteo.github.io/blender-skills/comparison/) using image sliders, synchronized playback, full prompts and measurements from the saved scenes.
+- Added two editable [source scenes](examples/studio) for framing an animated product and optimizing a radio for export.
+
+## [2.0.0] - 2026-12-12
+
+### Agent workflows
+
+- Reworked all 32 skill guides with task-specific examples, checks and recovery steps. Added Codex interface metadata and starter prompts for each skill.
+- Added four specialists for camera framing, compositor effects, Gaussian splats and interchange QA. Added a packaged extension checker with an optional registration test.
+- The runner discovers 45 installed background tools by name. Use `--list` for the catalog, `--tool NAME -- --help` for a JSON schema, and `--empty` to start without the factory objects.
+- Re-import checks compare geometry and animation in a fresh process. For stable topology, `--frames` with `--track-vertices` measures deformation across a clip while allowing splits at UV seams.
+
+### Upgrading from 1.x
+
+- Update installed specialists and the core together. Existing positional script paths remain valid. An explicitly empty `--objects` list is rejected and `--save` requires a `.blend` path.
+- Scripts that fail, return `ok=false` or produce no marked result now cause a nonzero runner exit. Add `--require-pass` to enforce acceptance checks. Exit 3 means the final result lacked `pass=true`. Batch tools stream per-file JSON followed by a summary.
+- Run `batch_process` and `check_export` in background processes. Both replace the open file. Batch output collisions and input overwrites are rejected.
+- Several generators now recognize their own output by recorded ownership. If an older object occupies the requested name, inspect it and choose a fresh name. Remove stacked material effects in reverse order. Mesh and material edits may make local copies to protect other users.
+
+### Blender compatibility
+
+- Verified locally on Blender 5.2.5 LTS, 5.3.0 and 5.3.1. Native Gaussian splat import requires 5.3. The scanner can inspect file headers on 5.2.
+- Added a regression test for Geometry Nodes Image Texture color sampling. Recheck sRGB graphs created on 5.3.0 after upgrading to 5.3.1. See [the measured values](skills/blender-core/references/api-changes-5x.md#blender-531).
+- Improved render output checks, texture baking, animation handoffs, asset budgets, unit conversions, shared-data protection and repeatable edits. CI now covers four Blender builds and a temporary project installed from the npm archive.
+
+## [1.4.3] - 2026-12-07
+- Marketplace: claude.ai no longer rejects the plugin with "1 plugin failed validation". It refuses a plugin that has a `bin/` folder, so the npm CLI moved to `cli/` (the `blender-skills` command is unchanged) (#26).
+- `export_asset`: hidden, viewport-disabled, render-disabled or unselectable objects you list (for example the LODs `make_lods` hides) are revealed for the export and restored after, instead of silently dropping out of the file. `objects` in the report now lists what was really written, and objects outside the active view layer are reported in `warnings` (#27, thanks @jaredt1564).
+- `smart_material`: no more `KeyError: 'Result_Color'` when a Mix node drives Base Color; the original links are restored by socket identifier (#27).
+- `bake_maps`: AO and thickness hide every object outside the bake set (collision proxies, props, ground) so they cannot occlude; the all-black AO is gone, and ignored objects are listed in `ao_ignored_objects`. With `--high`, curvature is baked from the high mesh's Pointiness, which removes the false edges along UV seams; a high mesh too coarse for Pointiness falls back to the normal-derived map with a warning (#27).
+- `mesh_stats`: LOD1+ and collision meshes are listed with a `role` but no longer inflate `total_tris`, `draw_calls_est` or materials; `--include-extras` restores the old count (#27).
+- `make_lods`: `--mode planar` (Decimate dissolve, hard-surface) and `--mode unsubdiv`, with `--angles`. `review_shots --mode material` shows image textures when the materials have them (#27).
+
 ## [1.4.2] - 2026-12-04
 - The Blender runner converts more file arguments for WSL, including texture lists, batch inputs, and inline `--flag=value` paths. Invalid runner arguments show usage, and Blender starts with factory preferences before opening an input file.
 - The npm, Bash, and PowerShell installers validate selections before writing to the target. Uninstall counts actual removals. The npm installer restores the previous skill if a replacement fails.

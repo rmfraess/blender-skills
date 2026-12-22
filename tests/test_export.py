@@ -60,6 +60,58 @@ def test_static_fbx_has_no_animation_take():
     assert not bpy.data.actions, [a.name for a in bpy.data.actions]
 
 
+def test_hidden_lods_are_exported_and_flags_restored():
+    ex = skill_module("blender-export-pipelines", "export_asset")
+    for preset in ("unity", "gltf", "usd"):
+        fresh()
+        fx.uv_sphere("SM_Rock_LOD0", segs=16, rings=8)
+        skill_module("blender-game-optimization", "make_lods").run(objects=["SM_Rock_LOD0"], ratios=[0.5])
+        lod1 = bpy.data.objects["SM_Rock_LOD1"]
+        assert lod1.hide_get() and lod1.hide_render
+        lod1.hide_select = True   # also unselectable and disabled in viewports
+        lod1.hide_viewport = True
+        r = ex.run(preset=preset, objects=["SM_Rock_LOD0", "SM_Rock_LOD1"],
+                   out=str(TMP / "exp_lod" / f"{preset}{ex.EXT[ex.PRESETS[preset][0]]}"))
+        assert r["ok"] and r["files"][0]["objects"] == ["SM_Rock_LOD0", "SM_Rock_LOD1"], (preset, r)
+        assert lod1.hide_get() and lod1.hide_select and lod1.hide_viewport and lod1.hide_render
+        dims, _ = _reimport_dims(r["files"][0]["file"])
+        assert len(dims) == 2, (preset, dims)  # LOD1 really is in the file
+
+
+def test_objects_outside_the_view_layer_are_reported_not_listed_as_exported():
+    ex = skill_module("blender-export-pipelines", "export_asset")
+    fresh()
+    fx.cube("SM_Keep", size=1)
+    gone = fx.cube("SM_Gone", size=1, location=(3, 0, 0))
+    col = bpy.data.collections.new("Excluded")
+    bpy.context.scene.collection.children.link(col)
+    for c in list(gone.users_collection):
+        c.objects.unlink(gone)
+    col.objects.link(gone)
+    bpy.context.view_layer.layer_collection.children["Excluded"].exclude = True
+    r = ex.run(preset="unity", objects=["SM_Keep", "SM_Gone"], out=str(TMP / "exp_excl" / "keep.fbx"))
+    assert r["ok"] and r["files"][0]["objects"] == ["SM_Keep"], r
+    assert any("SM_Gone" in w for w in r["warnings"]), r["warnings"]
+
+
+def test_set_selection_off_fails_instead_of_exporting_everything():
+    ex = skill_module("blender-export-pipelines", "export_asset")
+    fresh()
+    fx.cube("SM_Keep", size=1)
+    fx.cube("SM_Other", size=1, location=(3, 0, 0))
+    for preset, name, flag in (("unity", "sel.fbx", "use_selection=false"),
+                               ("gltf", "sel.glb", "use_selection=0"),
+                               ("usd", "sel.usda", "selected_objects_only=false")):
+        out = str(TMP / "exp_sel" / name)
+        try:
+            ex.run(preset=preset, objects=["SM_Keep"], out=out, set=[flag])
+        except ValueError as e:
+            assert flag.split("=")[0] in str(e), e
+        else:
+            raise AssertionError(f"{flag} unexpectedly exported")
+        assert not os.path.exists(out), out
+
+
 def _pelvis_rig(frames=3, step=0.05, fps=30, fps_base=1.0, animate=True, name="Rig", bone="pelvis"):
     """Armature 'Rig' with one vertical bone 'pelvis' whose head moves +X by `step` per frame from 0.
     animate=False leaves it a bare static rig (no action, NLA, drivers or constraints)."""

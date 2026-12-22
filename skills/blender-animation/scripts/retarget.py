@@ -31,7 +31,7 @@ import sys
 
 import bpy
 from bpy_extras import anim_utils
-from mathutils import Matrix, Quaternion, Vector  # noqa: F401
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(__file__))
 import _bpyx as bx  # noqa: E402
@@ -369,7 +369,7 @@ def run(source=None, target=None, map="auto", frames=None, in_place=False, name=
     bx.object_mode()
     if not source or not target:
         raise ValueError("--source and --target are required")
-    src, tgt = bpy.data.objects[source], bpy.data.objects[target]
+    src, tgt = bx.resolve_object(source), bx.resolve_object(target)
     if map == "auto":
         bmap, hips = auto_map(src, tgt)
     else:

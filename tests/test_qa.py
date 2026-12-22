@@ -3,6 +3,7 @@ import os
 import bmesh
 import bpy
 import fixtures as fx
+import numpy as np
 from run_all import TMP, requires_gpu, skill_module
 
 
@@ -113,8 +114,18 @@ def test_roblox_profile_flags_open_mesh_and_ngons():
     p = fx.plane("Flat")
     r = _qa().run(objects=["Flat"], profile="roblox", uv=False)
     assert r["objects"]["Flat"]["boundary_edges"] == 4
-    assert any("watertight" in w for w in r["warnings"])
+    assert any("watertight" in error for error in r["errors"])
     assert p
+
+
+def test_incomplete_qa_and_extra_roblox_uv_sets_fail_review():
+    c = fx.unwrap(fx.cube("SM_Box", location=(0, 0, 1)))
+    c.data.materials.append(bpy.data.materials.new("M_Box"))
+    r = _qa().run(objects=[c.name], max_tris=1)
+    assert r["ok"] and not r["pass"] and not r["errors"] and "zfighting" in r["skipped"], r
+    c.data.uv_layers.new(name="Lightmap")
+    r = _qa().run(objects=[c.name], profile="roblox")
+    assert not r["pass"] and any("one UV set" in e for e in r["errors"]), r
 
 
 def test_review_shots_renders_sheet():
@@ -132,6 +143,84 @@ def test_review_shots_renders_sheet():
     bpy.data.images.remove(im)
     corner = px[(64 * 3 - 1) * 4:(64 * 3 - 1) * 4 + 3]  # bottom-right cell is the unused one
     assert max(corner) < 0.99, corner  # background, not white
+
+
+def test_review_shots_wire_stays_near_skinny_triangles():
+    from unittest import mock
+
+    def wedge(bm):
+        a, b, c, d = [bm.verts.new(p) for p in ((-1, 0, 0), (1, 0, 0), (0, 0.001, 0), (0, 0, 1))]
+        for face in ((a, c, b), (a, b, d), (b, c, d), (c, a, d)):
+            bm.faces.new(face)
+
+    source = fx.mesh_object("Wedge", wedge)
+
+    def measure_wire(**_):
+        wire, = (o for o in bpy.context.scene.objects if o.type == "MESH" and o != source)
+        mesh = wire.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        thickness = wire.modifiers[-1].thickness
+        gap = max((v.co - source.closest_point_on_mesh(v.co)[1]).length for v in mesh.vertices)
+        assert 0 < gap <= thickness, gap / thickness
+        return {"CANCELLED"}
+
+    # Inspect the temporary geometry at render time without requiring a GPU.
+    rs = skill_module("blender-asset-qa", "review_shots")
+    with mock.patch.object(bpy.ops, "render") as render:
+        render.render.side_effect = measure_wire
+        try:
+            rs.run(objects=[source.name], mode="wire", views=["front"], out=str(TMP / "wedge.png"))
+        except RuntimeError as err:
+            assert "review render failed" in str(err)
+        render.render.assert_called_once()
+
+
+def test_review_wire_thickness_accounts_for_parent_scale_and_restores_state():
+    from unittest import mock
+    ob = fx.cube("Scaled")
+    parent = bpy.data.objects.new("Parent", None)
+    bpy.context.scene.collection.objects.link(parent)
+    ob.parent = parent
+    ob.scale = (5, 2, 1)
+    parent.scale = (4, 4, 4)
+    parent.hide_render = True
+    mesh, color = ob.data, tuple(ob.color)
+    review = skill_module("blender-asset-qa", "review_shots")
+    expected = review._bounds([ob])[1] * 0.006
+
+    def measure(**_):
+        wire, = (o for o in bpy.context.scene.objects if o.type == "MESH" and o != ob)
+        assert abs(20 * wire.modifiers[-1].thickness - expected) < 1e-6
+        return {"CANCELLED"}
+
+    with mock.patch.object(bpy.ops, "render") as op:
+        op.render.side_effect = measure
+        for _ in range(2):
+            try:
+                review.run(objects=[ob.name], mode="wire", views=["right"], out=str(TMP / "scaled.png"))
+            except RuntimeError as err:
+                assert "review render failed" in str(err)
+            else:
+                raise AssertionError("cancelled render returned success")
+            assert tuple(ob.color) == color and ob.data == mesh and not ob.modifiers
+            assert parent.hide_render and len(bpy.context.scene.objects) == 2
+            assert not bpy.data.cameras
+        assert op.render.call_count == 2
+
+
+def test_reviews_reject_partial_scope_and_unsafe_output():
+    ob = fx.cube("Part")
+    helper = bpy.data.objects.new("Pivot", None)
+    bpy.context.scene.collection.objects.link(helper)
+    review = skill_module("blender-asset-qa", "review_shots")
+    for fn, kwargs in [(_qa().run, {"objects": [ob.name, helper.name]}),
+                       (_qa().run, {"objects": [ob.name], "eps": float("nan")}),
+                       (review.run, {"objects": [ob.name, helper.name]}),
+                       (review.run, {"objects": [ob.name], "out": str(TMP / "source.blend")})]:
+        try:
+            fn(**kwargs)
+        except ValueError:
+            continue
+        raise AssertionError(kwargs)
 
 
 def test_material_and_texture_delivery_checks():
@@ -178,3 +267,23 @@ def test_mirrored_object_is_not_inside_out_and_empty_mesh_is_flagged():
     fx.mesh_object("Hollow", lambda bm: None)
     r = _qa().run(objects=["Hollow"], uv=False)
     assert r["errors"] == ["Hollow: mesh has no faces"], r
+
+
+def test_review_shots_material_mode_shows_image_textures():
+    requires_gpu()
+    ob = fx.unwrap(fx.cube("SM_Box", location=(0, 0, 0)))
+    img = bpy.data.images.new("Green", 8, 8)
+    img.generated_color = (0, 1, 0, 1)
+    mat = bpy.data.materials.new("M_Tex")  # viewport color stays default grey: only the texture is green
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    ob.data.materials.append(mat)
+    r = skill_module("blender-asset-qa", "review_shots").run(out=str(TMP / "qa_tex.png"), res=64, mode="material",
+                                                             views=["three_quarter"])
+    im = bpy.data.images.load(r["sheet"])
+    px = np.array(im.pixels[:]).reshape(-1, 4)
+    bpy.data.images.remove(im)
+    green = int(((px[:, 1] > px[:, 0] + 0.2) & (px[:, 1] > px[:, 2] + 0.2)).sum())
+    assert green > 300, f"texture colour not shown ({green} green pixels)"
