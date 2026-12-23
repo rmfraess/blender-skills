@@ -14,7 +14,7 @@ uv.foreach_set("vector", a.ravel())
 - Unique hero assets still get unique textures. Trims are for kits, architecture and vehicles' repeated parts.
 
 ## Tiling materials + vertex-color blends (large surfaces)
-- Tiling textures (concrete, brick, ground) + a **color attribute** that blends a second layer (moss, dirt, wet). This keeps resolution infinite and memory tiny. Paint the mask in Vertex Paint (5.2: spherical falloff draws a surface-aligned cursor), or compute it (`blender-weather-fx` `--vertex-mask`, slope/height masks in `blender-environment-kits`).
+- Tiling textures (concrete, brick, ground) + a **color attribute** that blends a second layer (moss, dirt, wet). Tiling keeps texture memory low, but vertex spacing limits the blend mask: wear finer than the mesh turns into bands. Put finer wear in a texture or compute it in the shader. Paint the mask in Vertex Paint (5.2: spherical falloff draws a surface-aligned cursor), or compute it (`blender-weather-fx` `--vertex-mask`, slope/height masks in `blender-environment-kits`).
 - Height-blend instead of a linear fade: `t = clamp((hB − hA + (mask·2 − 1)) · contrast + 0.5)`. The second layer fills the cracks of the first first, which looks natural. The node is `ShaderNodeVertexColor` (`layer_name`).
 - Engines get the mask as COLOR_0 (glTF exports the active color attribute, `export_vertex_color`). Rebuild the blend in the engine shader.
 
