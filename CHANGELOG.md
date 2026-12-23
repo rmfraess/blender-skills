@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Tools
+
+- `qa_check` groups parts that touch and reports every group apart from the main body as floating, with its members, the gap and the nearest part. Parts that touch only each other no longer pass. Only a closed part can enclose another.
+- `qa_check` measures gaps between whole triangles, edges included, and lists parts that almost touch as `near_contact` warnings. If the `--max-pairs` limit runs out, the contact checks are reported as skipped and the review does not pass.
+- `qa_check --allow-floating` exempts parts meant to be separate, by object name or by a point on the part.
+
+### Guidance
+
+- Hard-surface modeling warns about `MANIFOLD` booleans when one of the two objects has negative scale.
+
 ## [2.1.1] - 2026-12-16
 
 ### Runner and installers

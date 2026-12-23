@@ -21,6 +21,8 @@ python skills/blender-core/scripts/run_in_blender.py --blend asset.blend --tool 
 
 Read `ok`, `pass`, `errors`, `warnings`, `skipped` and the per-object counts. `ok` reports execution. A successful review requires no errors and no automatic skips. With `--require-pass` a completed but rejected review exits 3. If asked only to audit, return findings without editing the asset.
 
+Parts that touch, or lie within `--tol`, form a group. The group with the largest part is the body and every other group is reported as floating. For parts meant to be separate, such as a pair of boots, add `--allow-floating Boot_R`. That exempts the part and everything attached to it. To exempt one part of a larger object, add a world-space point on it: `--allow-floating Set@1.2,0,0.5`. The `point` in each `floating` record works if you copy it unrounded. Check `exempted` in the result.
+
 | Profile | Intended interpretation |
 |---|---|
 | `game` | Evaluated topology and geometric contact, source UVs, weights, scale and materials. Open boundaries can be intentional. |
@@ -36,7 +38,8 @@ Use exact mesh names in the active view layer for `qa_check`. Pass a PNG path to
 |---|---|
 | `zfighting` | Locate same-facing overlapping planes. Remove duplicates, change the panel construction or give a decal deliberate clearance. |
 | `back_to_back` | Opposite faces can be a valid contact. Delete only hidden surfaces whose removal will not open a required closed shell. |
-| `floating` or `enclosed` | Check intended attachment, origin, parent and gap. Inspect the reported center and part from several angles. Separate eyes, buttons or internal parts can be valid. |
+| `floating` or `enclosed` | Check intended attachment, origin, parent, the reported gap and the nearest part. Inspect the reported center from several angles. Separate eyes, buttons or internal parts can be valid. `enclosed` needs a closed part around them. |
+| `near_contact` | These are measurements, not defects. Most entries on a detailed asset are normal clearance. Look for gaps where parts should join, at the place in `at`. Covers gaps above `--tol` / 20 and below `--tol` or 2% of the smaller part's bounding diagonal, whichever is larger. Parts nested inside a closed part are left out. All are counted, the 10,000 smallest are listed. |
 | `inside_out_islands` or `inconsistent_normals_edges` | Inspect winding, face orientation and internal walls. Correct the affected region and recheck tangents. |
 | Boundary, non-manifold or wire edges | Distinguish an intentional open sheet from a hole or duplicate interior face. Inspect caps before filling. |
 | Duplicate vertices, loose geometry or zero area | Find the smallest intentional gap before choosing a merge distance. Preserve authored seams, split normals and morphs. |
@@ -47,8 +50,8 @@ Use exact mesh names in the active view layer for `qa_check`. Pass a PNG path to
 
 ## State coverage precisely
 
-Geometry checks use evaluated meshes unless `--no-modifiers` is set. UV, material and vertex-group diagnostics use source data. The UV overlap estimate uses a coarse per-mesh raster. It cannot certify a shared atlas. Proximity tests sample triangles and islands, so inspect near-tangent details manually.
+Geometry checks use evaluated meshes unless `--no-modifiers` is set. UV, material and vertex-group diagnostics use source data. The UV overlap estimate uses a coarse per-mesh raster. It cannot certify a shared atlas. The z-fighting test samples points on each triangle, so inspect near-tangent details manually. Gaps between parts are measured between whole triangles, edges included.
 
-`--eps` controls near-coplanar distance and `--tol` controls attachment tolerance in scene units. Match the physical scale of the asset. Above `--max-tris` (300,000 by default) overlap and detachment checks are skipped. Inspect individual parts and neighboring interfaces, or deliberately raise the threshold with sufficient memory. Avoid claiming full coverage from a partial check.
+`--eps` controls near-coplanar distance and `--tol` controls attachment tolerance in scene units. Match the physical scale of the asset. Above `--max-tris` (300,000 by default) overlap and contact checks are skipped. Checking parts one by one does not test contact between them, so the whole asset still needs one run with a higher limit and sufficient memory. If the contact check runs out of `--max-pairs`, raise that limit too. Avoid claiming full coverage from a partial check.
 
 Report concrete defects by object, measured size or triangle count, supported exceptions and residual uncertainty. If repair was requested, rerun on the **saved** result. For exported files use `blender-export-pipelines` as well.

@@ -36,7 +36,7 @@ Measure the narrowest gap and visible edge radius. `--width` is a modifier dista
 
 | Symptom | Inspect and correct |
 |---|---|
-| Cut disappears or leaves slivers | Intersect the surface decisively, avoid tangent faces and verify winding. Try `EXACT`. Use `MANIFOLD` on closed manifold operands. `FLOAT` is sensitive to coplanar faces. |
+| Cut disappears or leaves slivers | Intersect the surface decisively, avoid tangent faces and verify winding. Try `EXACT`. Use `MANIFOLD` on closed manifold operands. `FLOAT` is sensitive to coplanar faces. In Blender 5.3, `MANIFOLD` gives wrong subtracts and unions when exactly one of the two objects has negative scale. Apply the scale and fix normals, or use `EXACT`. |
 | Bevel vanishes near a notch | Locate the shortest neighboring edge and the clamp-overlap limit. Move the cut, simplify a corner or reduce the radius. |
 | A flat panel has a gradient | Inspect smooth faces, sharp boundaries, weighted normals and the triangulated diagonal. Split a non-planar n-gon deliberately. |
 | Pinching under subdivision | Move poles off the highlight path. Space support loops evenly and transition density on flat sections. |
